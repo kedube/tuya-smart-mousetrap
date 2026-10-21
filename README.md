@@ -278,6 +278,10 @@ stays awake while you set it up.
      packages: !include_dir_named packages
    ```
    You can also build the same alerts in **Settings → Automations** instead.
+4. *Optional:* for a dashboard, the [Rodent Trap Card](https://github.com/kedube/ha-rodent-traps)
+   shows the trap's state, battery and *last seen* on a tile with an animated NEO Coolcam
+   illustration. Install it through HACS, add the card and pick the **Mouse_Trap_1** device. If
+   the tile shows a snap trap instead, set `style: neocam` on the trap.
 
 ## Step 4: Test
 
