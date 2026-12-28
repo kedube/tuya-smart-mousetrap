@@ -8,6 +8,10 @@ Replace the Tuya cloud firmware on the trap's BK7231N Wi-Fi chip with
 [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App), and report whether the trap is
 **armed**, when it **kills**, and its **battery level** to Home Assistant over MQTT, with no cloud.
 
+This guide was written on board **NAS-MA02W6-V1**. The older **NAS-MA01W6-V3** also works, but its
+owner had to [remove a resistor while flashing](#older-board-nas-ma01w6-v3-remove-a-resistor-first).
+The version is printed along the top edge of the board.
+
 ```sh
 git clone https://github.com/kedube/tuya-smart-mousetrap.git
 cd tuya-smart-mousetrap
@@ -120,6 +124,8 @@ firmware and the Tuya app.
   holes are 1.27 mm apart, too close for ordinary jumper wires. The adapter's 1.27 mm pins go into
   P3's holes, and its 2.54 mm pins take the jumper wires, so you don't need to solder. Without one,
   solder thin wires to the four holes you need instead.
+- For the older NAS-MA01W6-V3 board, a **soldering iron** and tweezers, to remove one small
+  resistor and put it back.
 - A flashing tool (below). The commands in this guide use tyutool's command-line version on macOS.
 - OpenBeken: the plain `OpenBK7231N_QIO_<version>.bin` from
   [OpenBeken releases](https://github.com/openshwprojects/OpenBK7231T_App/releases), not an
@@ -180,6 +186,30 @@ Its pins then follow the rows in order (1 CEN, 2 RXD, 3 TXD, 4 TCK, 5 TMS, 6 TDI
 Leave the other pins unconnected, including CEN (pin 1). If the tool can't sync, briefly touch
 **CEN** to GND as it starts, to reset the chip into the bootloader. The MCU shares the UART lines. If a read or
 write fails partway, retry at a lower baud rate, for example `-b 115200`.
+
+### Older board (NAS-MA01W6-V3): remove a resistor first
+
+Skip this if your board says NAS-MA02W6-V1.
+
+P3 is the same on the NAS-MA01W6-V3, including the GND and CSN labels printed one row low, so the
+wiring above doesn't change. But [the owner of one](https://github.com/kedube/tuya-smart-mousetrap/issues/1)
+couldn't connect to the Wi-Fi chip until they had removed the resistor marked below:
+
+![The NAS-MA01W6-V3 board, dated 2024.11.25. A red box and arrow mark the resistor to remove: the leftmost of the row of five small parts between the LED (D2) and U4.](Images/board-ma01w6-v3.jpg)
+
+*Photo: [MagneS](https://github.com/MagneS).*
+
+It's the leftmost of the five small parts in a row between the LED (D2) and U4. Going by the order
+of the labels it's **R4**. The "R24" printed right beside it belongs to a different part.
+
+1. With the batteries out and the adapter unplugged, desolder the resistor and keep it safe. It's
+   tiny and easy to lose.
+2. Back up and flash as described below.
+3. Unplug the adapter and solder the resistor back before you go on to Step 2. The trap worked
+   normally once it was back in place.
+
+Why this helps hasn't been traced. The likely reason is that the MCU, which shares the UART lines,
+gets in the way of the adapter on this board.
 
 ### Back up the original firmware
 
@@ -308,6 +338,7 @@ stays awake while you set it up.
 
 | Symptom | Fix |
 | --- | --- |
+| The flashing tool can't connect to the chip | Check that TX and RX are crossed and that GND is on the 9th row, then touch CEN to GND as the tool starts. On a NAS-MA01W6-V3 board, [remove the resistor first](#older-board-nas-ma01w6-v3-remove-a-resistor-first). |
 | `connected` goes online but no `/1/get` etc. | The handshake isn't completing. Power the board from the adapter (batteries out), open the OpenBeken log, and look for TuyaMCU packets. If the MCU only replies to the standard protocol, try removing `startDriver tmSensor` and adding `tuyaMcu_batteryPoweredMode`. |
 | The board keeps rebooting, or drops off Wi-Fi, on adapter power | The adapter's 3.3 V pin can't supply enough current once Wi-Fi is running. Use an adapter with a stronger 3.3 V regulator, or power 3V3 from a separate 3.3 V supply with its GND joined to the adapter's GND. |
 | No MQTT messages at all on batteries | The trap cuts power before MQTT connects. Check that Flag 37 is ticked under **Config → Configure Flags** (it's saved only after a boot on adapter power) and that a static IP is set. If it's still too slow, move the Wi-Fi access point closer. Avoid Flag 51 (enhanced fast connect): it saves the router's channel, and if the router changes channel, it only recovers after three quick reboots, which the trap doesn't do on its own. |
@@ -349,7 +380,8 @@ firmware does the same.
 
 ## Restoring stock firmware
 
-Write your backup (Step 1) back with the same wiring, or with the tool you backed up with:
+Write your backup (Step 1) back with the same wiring, or with the tool you backed up with. On a
+NAS-MA01W6-V3 board, expect to remove the resistor again while you do it.
 
 ```sh
 cd Tools
