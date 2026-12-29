@@ -388,10 +388,10 @@ stays awake while you set it up.
 9. Updating OpenBeken later: the Wi-Fi chip stays awake for about 4 minutes after you switch the
    trap on, which leaves time for an over-the-air (OTA) update on batteries. Download
    `OpenBK7231N_<version>.rbl` first, use good batteries, switch the trap off and on, and start the
-   update from the Web App within 1 minute. Leave the trap on until OpenBeken is back with the new
-   version, then switch it off and on once more. The green blink just before the Wi-Fi chip goes off
-   means the time is up. You won't see it after an update, because the 4 minutes don't start again
-   when OpenBeken restarts.
+   update from the Web App within 2 minutes. It took about 30 seconds in testing. Leave the trap on
+   until OpenBeken is back with the new version, then switch it off and on once more. The green blink
+   just before the Wi-Fi chip goes off means the time is up. You won't see it after an update,
+   because the 4 minutes don't start again when OpenBeken restarts.
 
 ## Step 3: Home Assistant
 
