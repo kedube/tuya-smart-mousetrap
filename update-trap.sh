@@ -1,6 +1,6 @@
 #!/bin/bash
 # Sends openbeken/autoexec.bat to the trap while it runs on batteries, then shows what it reports.
-# The trap is only awake for about 15 seconds after you switch it on. This waits for it to wake,
+# The trap is only awake for about 4 minutes after you switch it on. This waits for it to wake,
 # runs the datapoint and naming lines from autoexec.bat straight away (so that same wake already
 # reports with them), re-sends Home Assistant discovery, uploads autoexec.bat for every later
 # wake, and then checks the trap's battery report.

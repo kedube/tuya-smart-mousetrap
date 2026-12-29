@@ -88,17 +88,21 @@ addRepeatingEventUID 3600 -1 11 tuyaMcu_sendCmd 2 04
 // Keep this at the end of the file: waitFor pauses the script until the question arrives.
 waitFor TuyaMCUParsed 10
 delay_s 3
-// Stay awake for 5 minutes after the trap is switched on, so OpenBeken can be updated over Wi-Fi.
+// Stay awake for 4 minutes after the trap is switched on, so OpenBeken can be updated over Wi-Fi.
 // "Checking" (0x00) makes the controller wait 60 s after the last message, instead of 6 s,
 // before it cuts power. ("Upgrading", 0x02, does too, but lights the LED solid green.)
 // Repeating it every 10 s keeps restarting that clock. The controller
 // only asks 0x0A once per switch-on, so a kill report doesn't stay awake longer.
-// To change the time, set delay_s to the seconds you want and the 29 to a tenth of that, minus 1.
+// To change the time, set delay_s to the seconds you want and the 23 to a tenth of that, minus 1.
 tuyaMcu_sendCmd 10 00
-addRepeatingEventUID 10 29 10 tuyaMcu_sendCmd 10 00
-delay_s 300
+addRepeatingEventUID 10 23 10 tuyaMcu_sendCmd 10 00
+delay_s 240
 cancelRepeatingEvent 10
 tuyaMcu_sendCmd 10 01
 waitFor TuyaMCUParsed 12
 delay_s 2
 tuyaMcu_sendCmd 12 01
+// Blink the green light until the controller cuts power, about 6 s later, to show the 4 minutes are up.
+// This has to come last: another answer to 0x0A turns the light off again.
+delay_s 1
+tuyaMcu_sendCmd 7 00
