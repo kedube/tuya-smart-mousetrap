@@ -78,8 +78,9 @@ automation:
           title: "Mouse trap"
           message: "Mouse killed. Empty the trap and switch it back on."
 
-  # Low voltage turns on when the trap's battery reading drops to 25 % or the trap sends its own
-  # Low voltage alarm. On the USB-UART adapter the trap reads 25 %, so it can fire during setup.
+  # Low voltage turns on when the trap's battery reading drops to 25 %. That's the trap's lowest step,
+  # so it sends no battery warning after this one. On the USB-UART adapter the trap reads 25 %, so
+  # this can fire during setup.
   - id: mousetrap_low_battery_notify
     alias: "Mouse trap: low voltage"
     triggers:

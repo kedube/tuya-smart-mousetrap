@@ -18,8 +18,8 @@ tuyaMcu_setBaudRate 9600
 //                    battery entities. 0/1/2/3 = 100/75/50/25 %. New cells send 0 on every
 //                    battery wake (the Tuya app shows that as 100 %). On the USB-UART adapter
 //                    it sends 3 (25 %), so ignore the value there.
-// dp103 bool -> ch3: "Low voltage". 1 = replace the batteries. The trap hasn't sent it in any
-//                    capture yet, so it's also worked out from the battery reading (below).
+// dp103 bool -> ch3: "Low voltage". 1 = replace the batteries. Controller firmware 1.0.8 has no
+//                    code to send it, so it's worked out from the battery reading (below).
 linkTuyaMCUOutputToChannel 101 bool 1
 // args: [dpId] [type] [channel] [obkFlags] [mult] [inverse] [delta]; value = (raw + delta) * mult,
 // so (raw - 4) * -25 turns 0 into 100 % and 3 into 25 %. obkFlags 1 stops OpenBeken sending
@@ -38,9 +38,10 @@ setChannelType 2 BatteryLevelPercent
 SetChannelLabel 2 Battery
 setChannelType 3 OpenClosed_Inv
 SetChannelLabel 3 "Low voltage"
-// Low voltage from the battery reading, so it isn't left blank: Off at 50 % or more, On at 25 %
-// (the lowest step). "if $CH3<0" skips this when the trap already sent its own Low voltage
-// value in this wake, so the trap's value always wins.
+// Low voltage from the battery reading: Off at 50 % or more, On at 25 %. That step starts early, at
+// about 1.38 V per cell, but it's the lowest one, so the trap sends no battery warning after it.
+// "if $CH3<0" skips this if the trap sent its own Low voltage value in this wake, in case
+// another controller version does.
 addChangeHandler Channel2 >= 50 if $CH3<0 then setChannel 3 0
 addChangeHandler Channel2 == 25 if $CH3<0 then setChannel 3 1
 // ch4: "Armed", worked out here because the trap has no armed datapoint of its own.
@@ -71,14 +72,32 @@ SetFlag 35 1
 // saved, so do the first boot after uploading on adapter power. Use with a static IP.
 SetFlag 37 1
 
-// Firmware-update questions. Each wake the controller asks "Wi-Fi firmware update?" (0x0A)
+// If MQTT can't be reached, the controller keeps the Wi-Fi chip on until the batteries are flat. After
+// an hour, tell it "connected to cloud" (0x02 04) anyway, so it can switch the chip off. A kill
+// during an outage longer than that isn't reported to Home Assistant. In normal use the trap is
+// off long before this runs. To change the time, set 3600 to the seconds you want.
+// Keep this above the first waitFor: after a kill the script never gets past it.
+addRepeatingEventUID 3600 -1 11 tuyaMcu_sendCmd 2 04
+
+// Firmware-update questions. When it's switched on, the controller asks "Wi-Fi firmware update?" (0x0A)
 // and, once that's answered, "controller firmware update?" (0x0C). "No update" (0x01) lets it
-// power off. Stock firmware answers only after asking Tuya's servers. With these delayed
+// power off. Stock firmware answers "checking" (0x00) first, then "no update" about 4.5 s later
+// if Tuya's servers haven't offered one. With these delayed
 // answers (and controller firmware 1.0.8) battery life arrives on every wake; with instant
 // answers on 1.0.7 it never did.
 // Keep this at the end of the file: waitFor pauses the script until the question arrives.
 waitFor TuyaMCUParsed 10
 delay_s 3
+// Stay awake for 5 minutes after the trap is switched on, so OpenBeken can be updated over Wi-Fi.
+// "Checking" (0x00) makes the controller wait 60 s after the last message, instead of 6 s,
+// before it cuts power. ("Upgrading", 0x02, does too, but lights the LED solid green.)
+// Repeating it every 10 s keeps restarting that clock. The controller
+// only asks 0x0A once per switch-on, so a kill report doesn't stay awake longer.
+// To change the time, set delay_s to the seconds you want and the 29 to a tenth of that, minus 1.
+tuyaMcu_sendCmd 10 00
+addRepeatingEventUID 10 29 10 tuyaMcu_sendCmd 10 00
+delay_s 300
+cancelRepeatingEvent 10
 tuyaMcu_sendCmd 10 01
 waitFor TuyaMCUParsed 12
 delay_s 2

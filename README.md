@@ -24,6 +24,7 @@ cd tuya-smart-mousetrap
 | `update-trap.sh` | Sends a changed `autoexec.bat` to the trap while it runs on batteries |
 | `capture-trap-log.sh` | Saves OpenBeken's log during the trap's short wake-ups |
 | `watch-trap-wakes.sh` | Logs each time the trap wakes, with the time since the last wake |
+| `mcu-tool.py` | Asks the trap's controller for its firmware version, and shows what a controller update would send. It can't read or write the controller's firmware. |
 | `trap.conf.example` | Template for `trap.conf`, which holds your trap's IP address for the scripts |
 | `Images/` | Photos of the trap and its board, the wiring diagram, and a Home Assistant screenshot |
 
@@ -37,7 +38,7 @@ trap. There are two chips:
 
 | Part | Role |
 | --- | --- |
-| **U4**, a separate MCU (SWD header P1: GND/TCK/TCD/3.3V) | Runs the trap: high-voltage generator, catch detection, battery measurement, LED. Controls power to the Wi-Fi chip. |
+| **U4**, a separate 8-bit MCU, probably an FMD FT61E0A5 (programming header P1: GND/TCK/TCD/3.3V) | Runs the trap: high-voltage generator, catch detection, battery measurement, LED. Controls power to the Wi-Fi chip. |
 | **U1**, a BK7231N (UART header P3) | Wi-Fi bridge only. It is powered on when the MCU has something to report, receives the data over UART, sends it to the cloud, and is then switched off. |
 
 ![The trap's board, with P3 (the header you flash through) on the right edge, U1 (BK7231N), U4 (the trap's controller) and P1 (the controller's header, not used)](Images/board-annotated.jpg)
@@ -58,12 +59,16 @@ The datapoint schema stored in the dump (key `e1ms15fc`):
 | --- | --- | --- |
 | 101 | bool, read-only | **Mouse killed** (Tuya app name), shown in HA as *No* / *Yes*. The trap sends No every time it's switched on and Yes when it kills. It has no separate armed signal: a fresh No means it was just switched on. |
 | 102 | enum 0–3, read-only | **Battery life** (Tuya app name), shown in HA as *Battery*. 0 = 100 % (new cells send 0; the Tuya app shows 100 %), 1 = 75 %, 2 = 50 %, 3 = 25 %. With MCU firmware 1.0.8 it came with every switch-on report in testing with OpenBeken; 1.0.7 didn't send it (see [Recommended: update the MCU first](#recommended-update-the-mcu-first)). It isn't sent on a button-press wake. On the USB-UART adapter it sends 3 (25 %), so ignore it there. |
-| 103 | bool, read-only | **Low voltage** (Tuya app name). 1 = replace the batteries. The trap hasn't sent it in any capture yet, so `autoexec.bat` also sets it from the battery reading: Off at 50 % or more, On at 25 %. The trap's own value wins when it sends one. |
+| 103 | bool, read-only | **Low voltage** (Tuya app name). 1 = replace the batteries. MCU firmware 1.0.8 has no code to send it, so `autoexec.bat` sets it from the battery reading: Off at 50 % or more, On at 25 %. If another MCU version sends its own value, that wins. |
 
 Home Assistant also gets **Armed** (Yes / No). `autoexec.bat` works it out from Mouse killed,
 because the trap has no armed datapoint: Yes when it reports "Mouse killed: No" at switch-on, No after a kill.
 It can't show the trap being switched off: the switch cuts power to both chips without a report
 (checked with a logic analyzer on P3), so Armed stays Yes until the trap next reports.
+
+The original firmware on the Wi-Fi chip is Tuya's generic low-power firmware
+(`bk7231n_lowpower_common_ty`, version 2.1.14). It has nothing specific to a mouse trap in it: the
+shocks, catch detection, battery steps and LED are all in the MCU.
 
 **What this means for the firmware:** you only replace the BK7231N firmware, and you keep the
 MCU. OpenBeken already supports this protocol through its `tmSensor` driver, so no custom C code
@@ -81,13 +86,18 @@ and with OpenBeken:
 | 7 | MCU | Switches the Wi-Fi chip off about 6 s later |
 
 The `tmSensor` driver does steps 1, 3 and the ACKs. OpenBeken doesn't know `0x0A` or `0x0C`, so
-`autoexec.bat` answers them, a few seconds late like the stock firmware (which asks Tuya's servers
-first). A report takes about 20 s. The MCU waits for "connected to cloud": when Wi-Fi failed, it
-kept the chip powered for the whole minute that was recorded. When the stock firmware answers `0x0C` with `02`, it
-sends the MCU a firmware update in 256-byte blocks (`0x0D`, `0x0E`); that's how the Tuya app
-updates the MCU. A short press of the pairing button wakes the chip for steps 1–3 only.
+`autoexec.bat` answers them. By its code, the stock firmware answers `00` ("checking for an update")
+first, then `01` about 4.5 s later if Tuya's servers haven't offered one. A report takes about 20 s.
 
-**Why MQTT rather than ESPHome:** the Wi-Fi chip is only awake for about 20 seconds per report.
+When the trap is switched on, `autoexec.bat` first answers `0x0A` with `00` for 5 minutes, which keeps
+the Wi-Fi chip powered so you can update OpenBeken. The MCU waits for "connected to cloud": when Wi-Fi
+failed, it kept the chip powered for the whole minute that was recorded. A short press of the pairing
+button wakes the chip for steps 1–3 only.
+
+The Tuya app updates the MCU over the same connection (see
+[How the MCU is updated](#how-the-mcu-is-updated)).
+
+**Why MQTT rather than ESPHome:** the Wi-Fi chip is only awake for a short time per report.
 MQTT *retained* messages let Home Assistant keep the last state while the trap is off.
 ESPHome's `tuya` component doesn't implement this low-power handshake, and it connects more slowly.
 
@@ -97,6 +107,97 @@ The trap's LED is driven by the MCU, not the BK7231N. This has to be the case, b
 BK7231N is unpowered between reports and can't keep an LED blinking. Flashing OpenBeken doesn't
 change the MCU, so **the LED keeps its stock behaviour**. If you also want a signal inside the
 house, add a light-flash action to the "caught" automation in Home Assistant.
+
+You can control the **green** light from the OpenBeken console, but only while the Wi-Fi chip is
+powered. The MCU turns it off when it goes to sleep.
+
+| Command | Green light |
+| --- | --- |
+| `tuyaMcu_sendCmd 7 01` | On |
+| `tuyaMcu_sendCmd 7 00` | Fast blink |
+| `tuyaMcu_sendCmd 10 04` | Off. The MCU then cuts power about 6 s later, unless it gets another message. |
+
+> [!WARNING]
+> Don't try other command numbers. `tuyaMcu_sendCmd 13` makes the MCU restart into its firmware
+> updater straight away.
+
+No command controls the **red** light. After a catch, the MCU's 1.0.8 code blinks it for only 10
+seconds at a time, and the gaps between blinks grow:
+
+| Blink | Time after the trap goes offline | Gap since the last blink |
+| --- | --- | --- |
+| 1st | 1 min | |
+| 2nd | 7 min | 5½ min |
+| 3rd | 18 min | 11 min |
+| 4th | 34 min | 17 min |
+| 5th | 56 min | 22 min |
+| 6th | 1 h 24 min | 27 min |
+| 7th and later | 1 h 57 min, then every 33 min | 33 min |
+
+**Don't rely on it to spot a catch.** If you check the trap a few hours later and watch for a full
+minute, you have only about a 1 in 30 chance of seeing it blink. To see it, leave the trap switched on
+and film the light for 35 minutes. Switching the trap off clears the reminder. It also doesn't start
+while the trap is still online, for example because it can't reach your MQTT broker.
+
+These times come from running the MCU's code in an emulator and are approximate. The blink hasn't been
+seen on a real trap running OpenBeken yet. The stock Wi-Fi firmware has no message that changes the
+schedule, so it should be the same there.
+
+### What the MCU's code shows
+
+These come from reading the MCU's 1.0.8 update and running it in an emulator. It matches the
+switch-on reports recorded from a real trap, but the points below haven't all been checked on one.
+
+- **A catch is reported about 2 minutes after it starts.** The trap shocks for 60 seconds, checks,
+  shocks in bursts for another 60 seconds, checks again, and only then reports.
+- **An escape isn't reported.** If the mouse is gone at either check, the trap re-arms.
+- **A catch isn't reported if the trap hasn't connected since it was switched on.** After you switch
+  it on, check that *last seen* updates in Home Assistant.
+- **The Wi-Fi chip stays on until a report gets through.** The MCU waits for "connected to cloud",
+  which OpenBeken only sends once MQTT is connected. So that a broker outage doesn't run the batteries
+  flat, `autoexec.bat` sends it anyway after an hour. A kill during a longer outage isn't
+  reported to Home Assistant.
+- **The Wi-Fi chip's power-off timer** restarts with every message the MCU gets:
+
+  | State | Power is cut after |
+  | --- | --- |
+  | Connected to cloud | 6 s |
+  | Connected to cloud, and `0x0A` answered with "checking" (`00`) | 60 s |
+  | Wi-Fi not connected, or connected to the router only | 30 s |
+  | No network status yet, or pairing | 2 min |
+
+  The last two only apply when there's no report waiting.
+- **It checks its batteries about once a minute**, but only turns Wi-Fi on if the level has dropped a
+  step. There is no regular check-in.
+- **The battery steps are high:** 100 % is about 5.9 V or more for the whole pack, 75 % about 5.7 V,
+  50 % about 5.5 V, and 25 % anything lower. With four cells, 25 % starts at about 1.38 V each.
+  The level only goes down until you switch the trap off and on. 25 % is the last battery report the
+  trap sends, so there's no further warning before the batteries run out.
+- **Holding the pairing button for 3 seconds** resets the Wi-Fi settings.
+
+### How the MCU is updated
+
+This is what the stock Wi-Fi firmware does when Tuya's servers offer an MCU update. It comes from
+reading that firmware's code. OpenBeken and `mcu-tool.py` don't do this.
+
+| Step | From | What's sent |
+| --- | --- | --- |
+| 1 | Wi-Fi chip | `0x0C` with `02`: an update is starting |
+| 2 | Wi-Fi chip | `0x0D` with the file size (4 bytes, high byte first). The MCU restarts into its updater. |
+| 3 | MCU | An `0x0D` reply that sets the block size: `00` or empty = 256 bytes, `01` = 512, `02` = 1024. The trap this guide was written on used 256. |
+| 4 | Wi-Fi chip | `0x0E` with the block's offset (4 bytes) and its data, for each block. It waits up to 5 s for each reply. |
+| 5 | Wi-Fi chip | A last `0x0E` with only the total size |
+| 6 | Wi-Fi chip | "Product info?" (`0x01`) every 2 s until the MCU answers, then `0x0C` with `03` (done) or `04` (failed) |
+
+> [!CAUTION]
+> Don't try this on a trap you want to keep. The published 1.0.8 update file contains the trap's program
+> but not the updater, there's no command to read the MCU's firmware, and what the updater checks
+> isn't known. If an update goes wrong, or you erase the MCU through P1, there's no known way to
+> restore it.
+
+`./mcu-tool.py plan <file>` prints these messages for an update file without sending anything.
+`./mcu-tool.py info <port>` asks the MCU for its product ID and firmware version; run
+`./mcu-tool.py --help` for the wiring. `info` hasn't been tried on a real trap yet.
 
 ## ⚠️ Safety
 
@@ -282,8 +383,11 @@ stays awake while you set it up.
    Or give the IP each time, for example `./update-trap.sh 192.168.1.50`.
 8. Changing `autoexec.bat` once the trap is on batteries: run `./update-trap.sh` and switch the trap
    off and on. It waits for the trap to wake, uploads the file, and prints the values the trap reports.
-9. Updating OpenBeken later: over-the-air (OTA) updates only work on adapter power, because on
-   batteries the chip is awake for only about 20 seconds per report.
+9. Updating OpenBeken later: the Wi-Fi chip stays awake for about 5 minutes after you switch the
+   trap on, which leaves time for an over-the-air (OTA) update on batteries. Download
+   `OpenBK7231N_<version>.rbl` first, use good batteries, switch the trap off and on, and start the
+   update from the Web App within 2 minutes. Leave the trap on until OpenBeken is back with the new
+   version, then switch it off and on once more.
 
 ## Step 3: Home Assistant
 
@@ -319,14 +423,14 @@ stays awake while you set it up.
    switch the trap on.
 2. In **Settings → Devices & services → MQTT → Configure**, listen to `Mouse_Trap_1/#`.
 3. Within about 10 seconds you should see `connected` = `online`, `1/get` = `0` (*Mouse killed: No*),
-   `4/get` = `1` (*Armed: Yes*) and `2/get` = `100` (*Battery*), then `offline` a minute or two after the trap cuts power.
+   `4/get` = `1` (*Armed: Yes*) and `2/get` = `100` (*Battery*), then `offline` a minute or two after the trap cuts power (about 5 minutes after you switched it on).
    `./update-trap.sh` and `./capture-trap-log.sh` show the same values from the trap's side.
 4. After a catch, *Mouse killed* changes to *Yes*, and the optional YAML sends an alert.
 5. The *last seen* sensor shows when the trap last woke.
 6. The trap wakes when it's switched on and to report a kill. Don't count on it checking in by
-   itself: the trap this guide was written on didn't wake once in 33 hours of watching. Whether
-   it ever does isn't known, because the trap's controller decides and nothing in the Tuya
-   firmware sets it. So Battery and Armed only update when the trap wakes, and an old *last seen*
+   itself: the trap this guide was written on didn't wake once in 33 hours of watching. According to
+   its code, it otherwise only wakes the Wi-Fi chip when the battery level drops a step (see
+   [What the MCU's code shows](#what-the-mcus-code-shows)). So Battery and Armed only update when the trap wakes, and an old *last seen*
    time is normal: Home Assistant can't tell a quiet trap from one with dead batteries. Switch it
    off and on when you check it to get a fresh reading. One short press of the pairing button
    also wakes it, which updates *last seen* but sends no new values (a long press is the Wi-Fi
@@ -343,7 +447,9 @@ stays awake while you set it up.
 | The board keeps rebooting, or drops off Wi-Fi, on adapter power | The adapter's 3.3 V pin can't supply enough current once Wi-Fi is running. Use an adapter with a stronger 3.3 V regulator, or power 3V3 from a separate 3.3 V supply with its GND joined to the adapter's GND. |
 | No MQTT messages at all on batteries | The trap cuts power before MQTT connects. Check that Flag 37 is ticked under **Config → Configure Flags** (it's saved only after a boot on adapter power) and that a static IP is set. If it's still too slow, move the Wi-Fi access point closer. Avoid Flag 51 (enhanced fast connect): it saves the router's channel, and if the router changes channel, it only recovers after three quick reboots, which the trap doesn't do on its own. |
 | Values arrive only some of the time | The MCU cuts power just after the data arrives. Add `tuyaMcu_setBatteryAckDelay 2` after `startDriver tmSensor` in `autoexec.bat`. |
-| Battery shows 25 % (and Low voltage is On) | Expected on the USB-UART adapter, where the trap sends 3. On batteries, new cells send 0, which `autoexec.bat` turns into 100 %. If new cells show 25 % on batteries, the trap isn't running this `autoexec.bat` yet: run `./update-trap.sh`. |
+| Battery shows 25 % (and Low voltage is On) | Expected on the USB-UART adapter, where the trap sends 3. On batteries, new cells send 0, which `autoexec.bat` turns into 100 %. If new cells show 25 % on batteries, the trap isn't running this `autoexec.bat` yet: run `./update-trap.sh`. Rechargeable cells will probably always show 25 %, because their voltage is lower. |
+| A catch never showed up in Home Assistant | The trap may not have connected since it was switched on, or the mouse got away before the second check (see [What the MCU's code shows](#what-the-mcus-code-shows)). Switch the trap off and on, and check that *last seen* updates. |
+| The trap stays online long after a report, or the batteries run down fast | It probably can't reach your MQTT broker, so the MCU keeps the Wi-Fi chip on, for up to about an hour with this `autoexec.bat`. Check that the broker is running and the MQTT settings are right. About 5 minutes online after switching on is normal. |
 | Temperature, RSSI, uptime, build, SSID or IP sensors missing | OpenBeken's discovery only creates them while Flag 10 (or 2) is on. `autoexec.bat` sets Flag 10; run discovery again after it has booted (or run `./update-trap.sh`, which sets it before discovery). |
 | An old entity is still listed after you change a channel's type | Its discovery message is still retained on the broker. In **Settings → Devices & services → MQTT → Configure**, publish an empty message with **Retain** on to its discovery topic (`homeassistant/<type>/<unique id>/config`, listed under **MQTT INFO** on the device page). Home Assistant then removes it. |
 | Entities show *Unavailable* while the trap sleeps | Discovery ran before `autoexec.bat` was in place. Reboot so it runs, then run **Start Home Assistant Discovery** again. |
