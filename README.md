@@ -8,8 +8,8 @@ Replace the Tuya cloud firmware on the trap's BK7231N Wi-Fi chip with
 [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App), and report whether the trap is
 **armed**, when it **kills**, and its **battery level** to Home Assistant over MQTT, with no cloud.
 
-This guide was written on board **NAS-MA02W6-V1**. The older **NAS-MA01W6-V3** also works, but its
-owner had to [remove a resistor while flashing](#older-board-nas-ma01w6-v3-remove-a-resistor-first).
+This guide was written on board **NAS-MA02W6-V1**. The older **NAS-MA01W6-V3** also works, but you
+have to [remove a resistor while flashing](#older-board-nas-ma01w6-v3-remove-a-resistor-first).
 The version is printed along the top edge of the board.
 
 ```sh
@@ -295,24 +295,28 @@ write fails partway, retry at a lower baud rate, for example `-b 115200`.
 Skip this if your board says NAS-MA02W6-V1.
 
 P3 is the same on the NAS-MA01W6-V3, including the GND and CSN labels printed one row low, so the
-wiring above doesn't change. But [the owner of one](https://github.com/kedube/tuya-smart-mousetrap/issues/1)
-couldn't connect to the Wi-Fi chip until they had removed the resistor marked below:
+wiring above doesn't change. But with the resistor marked below in place,
+[an owner of this version](https://github.com/kedube/tuya-smart-mousetrap/issues/1) couldn't read
+the Wi-Fi chip, write to it, or see it restart when CEN was touched to GND. With it removed,
+flashing worked, and they have since flashed a second trap the same way.
 
 ![The NAS-MA01W6-V3 board, dated 2024.11.25. A red box and arrow mark the resistor to remove: the leftmost of the row of five small parts between the LED (D2) and U4.](Images/board-ma01w6-v3.jpg)
 
 *Photo: [MagneS](https://github.com/MagneS).*
 
-It's the leftmost of the five small parts in a row between the LED (D2) and U4. Going by the order
-of the labels it's **R4**. The "R24" printed right beside it belongs to a different part.
+It's **R4**, the leftmost of the five small parts in a row between the LED (D2) and U4. Its label is
+printed sideways at the right-hand end of the row. The "R24" right beside it belongs to a different
+part.
 
 1. With the batteries out and the adapter unplugged, desolder the resistor and keep it safe. It's
    tiny and easy to lose.
-2. Back up and flash as described below.
+2. Back up and flash as described below. The backup needs the resistor out too.
 3. Unplug the adapter and solder the resistor back before you go on to Step 2. The trap worked
    normally once it was back in place.
 
-Why this helps hasn't been traced. The likely reason is that the MCU, which shares the UART lines,
-gets in the way of the adapter on this board.
+The owner found that the MCU, which shares the UART lines, was holding the Wi-Fi chip's RXD line at
+3.3 V all the time. That would stop the adapter's signal from getting through. Removing R4 probably
+disconnects the MCU from that line, but nobody has traced the connection on the board.
 
 ### Back up the original firmware
 
